@@ -622,7 +622,7 @@ function detail(i) {
           B("fav " + i, S.fav.includes(k) ? "★ 已收藏" : "☆ 收藏"),
       ) +
       radar(v) +
-      '<p class="sub center">六维为台词的娱乐评分，仅供群内玩笑。</p>' +
+      '<p class="sub center">直白粗俗的用词会提高炸裂度，短句也能出高稀有度。六维仅供娱乐。</p>' +
       actions(
         B("share " + i, "生成礼物码", "", !own(i) || S.received.includes(k)) +
           B("poster " + i, "保存卡图"),

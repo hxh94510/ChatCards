@@ -5,11 +5,13 @@ root=Path(__file__).resolve().parent
 source=Path(sys.argv[1]) if len(sys.argv)>1 else root/'pool.js'
 raw=source.read_bytes()
 db=json.loads(raw.decode('utf-8-sig').strip()[9:-1])
+from rerate import rerate
+rerate(db)
 cards,line=db['cards'],db['line']
 def read(n):return (root/n).read_text(encoding='utf-8-sig')
 def compact(x):return json.dumps(x,ensure_ascii=False,separators=(',',':'))
 def digest(b):return hashlib.sha256(b).hexdigest()[:16]
-version='v1-'+digest(raw)
+version='v2-'+digest(raw+(root/'rerate.py').read_bytes().replace(b'\r\n',b'\n'))
 out=root/'data'/version
 out.mkdir(parents=True,exist_ok=True)
 B=128;W=1024
