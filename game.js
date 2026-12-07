@@ -1,0 +1,1327 @@
+"use strict";
+const $ = (q) => document.querySelector(q),
+  app = $("#app"),
+  dlg = $("dialog"),
+  modal = $("#modal"),
+  { cards: C, names: N, line: L, stats } = DB,
+  T = ["N", "R", "SR", "SSR", "UR"],
+  D = ["抽象力", "攻击力", "含金量", "炸裂度", "梗潜力", "羞耻度"],
+  saveKey = "chatcards.v1",
+  id = new Map(C.map((c, i) => [c[0], i])),
+  all = C.map((_, i) => i),
+  fmt = (n) => n.toLocaleString("zh-CN"),
+  esc = (s) =>
+    String(s)
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;"),
+  pick = (a) => a[Math.floor(Math.random() * a.length)],
+  by = (i) => N[C[i][1]],
+  price = [0, 0, 150, 400, 1200],
+  dust = [1, 2, 5, 20, 100],
+  xp = [1, 2, 5, 10, 50],
+  icons = [
+    "M3 5h18v15H3z M3 9h18 M12 11v7 M9 14h6",
+    "M12 6Q7 3 2 5v15q5-2 10 1 5-3 10-1V5q-5-2-10 1v15",
+    "M7 3h10v6a5 5 0 0 1-10 0z M7 5H3q0 7 5 7m9-7h4q0 7-5 7m-4 2v6m-5 1h10",
+    "M3 10l2-7h14l2 7q-2 4-6 1-3 3-6 0-4 3-6-1M5 13v8h14v-8m-9 8v-6h4v6",
+    "M3 9h18v4H3z M5 13v8h14v-8M12 9v12M12 9C1 9 5-2 12 9c7-11 11 0 0 0",
+    "M3 9h4l5-4v14l-5-4H3z M16 8q4 4 0 8m3-11q7 7 0 14",
+    "M3 9h4l5-4v14l-5-4H3z M16 9l6 6m0-6-6 6",
+    "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
+  ];
+const svg = (i) =>
+    '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="' +
+    icons[i] +
+    '"/></svg>',
+  B = (a, t, cl = "", dis = false) =>
+    '<button data-a="' +
+    a +
+    '" class="' +
+    cl +
+    '" ' +
+    (dis ? "disabled" : "") +
+    ">" +
+    t +
+    "</button>",
+  opts = (a, v) =>
+    a
+      .map(
+        ([x, t]) =>
+          '<option value="' +
+          x +
+          '" ' +
+          (String(x) === String(v) ? "selected" : "") +
+          ">" +
+          esc(t) +
+          "</option>",
+      )
+      .join(""),
+  row = (x, y) => '<div class="row">' + x + y + "</div>",
+  panel = (x) => '<section class="panel">' + x + "</section>",
+  actions = (x) => '<div class="actions">' + x + "</div>";
+const packs = {},
+  labels = {},
+  add = (k, n) => {
+    packs[k] = T.map(() => []);
+    labels[k] = n;
+  };
+add("base", "基础包");
+N.forEach((n, i) => add("p" + i, n + "包"));
+for (let y = 2023; y <= 2026; y++) add("y" + y, y + " 年包");
+[
+  "打工人",
+  "游戏现场",
+  "群友圈",
+  "吃喝日常",
+  "深夜发言",
+  "抽象发言",
+  "精准吐槽",
+  "高含金量",
+  "炸裂发言",
+  "群聊金句",
+  "自爆现场",
+  "传世名言",
+].forEach((n, i) => add("t" + i, n + "包"));
+const years = new Map();
+for (let [i, m] of L) {
+  let y = "y" + new Date(Date.UTC(2020, 0, 1) + m * 60000).getUTCFullYear();
+  if (!years.has(y)) years.set(y, new Set());
+  years.get(y).add(i);
+}
+for (let [y, indices] of years)
+  for (let i of indices) packs[y]?.[C[i][5]].push(i);
+C.forEach((c, i) => {
+  let keys = ["base", "p" + c[1]];
+  for (let j = 0; j < 4; j++) if ((c[9] >> j) & 1) keys.push("t" + j);
+  if (+c[3].slice(11, 13) < 5) keys.push("t4");
+  c[6].forEach((v, j) => {
+    if (v >= 55) keys.push("t" + (5 + j));
+  });
+  if (c[5] >= 3) keys.push("t11");
+  for (let k of keys) packs[k]?.[c[5]].push(i);
+});
+const specials = Object.keys(packs)
+    .slice(1)
+    .filter((k) => packs[k].some((a) => a.length)),
+  size = (k) => packs[k].reduce((n, a) => n + a.length, 0);
+const fresh = () => ({
+  version: 1,
+  owned: {},
+  fav: [],
+  bag: { base: 10 },
+  selected: "base",
+  exp: 0,
+  stars: 0,
+  draws: 0,
+  pity: [0, 0, 0],
+  seen: false,
+  chests: 0,
+  free: 0,
+  shelf: 0,
+  taken: [],
+  giftDay: "",
+  gifts: [],
+  received: [],
+  sound: true,
+  gold: 0,
+  last: [],
+  pending: -1,
+  exchanges: 0,
+});
+function validate(s) {
+  if (
+    s?.version !== 1 ||
+    !s.owned ||
+    !s.bag ||
+    !Array.isArray(s.pity) ||
+    s.pity.length !== 3
+  )
+    throw Error("存档格式不匹配");
+  let v = { ...fresh(), ...s };
+  for (let x of [
+    v.gold,
+    v.exp,
+    v.stars,
+    v.draws,
+    v.chests,
+    v.free,
+    v.shelf,
+    v.exchanges,
+    ...v.pity,
+    ...Object.values(v.bag),
+    ...Object.values(v.owned),
+  ])
+    if (!Number.isSafeInteger(x) || x < 0 || x > 1e14) throw Error("无效计数");
+  if (
+    !Object.hasOwn(packs, v.selected) ||
+    Object.keys(v.bag).some((k) => !Object.hasOwn(packs, k))
+  )
+    throw Error("无效卡包");
+  for (let k of ["fav", "last", "taken", "gifts", "received"])
+    if (!Array.isArray(v[k]) || v[k].some((x) => typeof x !== "string"))
+      throw Error("无效列表");
+  if (
+    !Number.isInteger(v.pending) ||
+    v.pending < -1 ||
+    v.pending > v.last.length
+  )
+    throw Error("无效进度");
+  v.last = v.last.filter((k) => id.has(k.split(":")[0]));
+  if (!v.last.length) v.pending = -1;
+  if (
+    v.last.length > 10 ||
+    v.last.some((x) => !/^([0-9a-f]{16}):(0|1|2|5|20|100)$/.test(x))
+  )
+    throw Error("无效结果");
+  return v;
+}
+let S = fresh(),
+  bad = false;
+try {
+  let raw = localStorage.getItem(saveKey);
+  if (raw) S = validate(JSON.parse(raw));
+} catch {
+  bad = true;
+}
+let page = 0,
+  filter = { q: "", n: "", t: "", mode: "owned", order: "recent" },
+  pg = 0,
+  busy = false,
+  ac,
+  timer;
+const own = (i) => S.owned[C[i][0]] || 0,
+  owned = () =>
+    Object.keys(S.owned)
+      .filter((k) => id.has(k))
+      .map((k) => id.get(k)),
+  level = () => 1 + Math.floor(S.exp / 10),
+  day = () => new Date().toLocaleDateString("sv-SE"),
+  num = (n) => String(n).padStart(2, "0"),
+  clock = (n) => num(Math.floor(n / 60)) + ":" + num(n % 60);
+function say(t) {
+  let el = $("aside");
+  (dlg.open ? dlg : document.body).append(el);
+  el.textContent = t;
+  clearTimeout(timer);
+  timer = setTimeout(() => (el.textContent = ""), 2700);
+}
+function save() {
+  try {
+    if (bad) throw Error();
+    localStorage.setItem(saveKey, JSON.stringify(S));
+  } catch {
+    say("本地存档不可写，请到礼物页导出备份");
+  }
+}
+function show(t, h) {
+  modal.innerHTML = "<h2>" + t + "</h2>" + h;
+  if (!dlg.open) dlg.showModal();
+  dlg.scrollTop = 0;
+}
+dlg.addEventListener("close", () => document.body.append($("aside")));
+dlg.addEventListener("click", (e) => {
+  if (e.target === dlg) {
+    let r = dlg.getBoundingClientRect();
+    if (
+      e.clientX < r.left ||
+      e.clientX > r.right ||
+      e.clientY < r.top ||
+      e.clientY > r.bottom
+    )
+      dlg.close();
+  }
+});
+function tone(r = 0) {
+  if (!S.sound) return;
+  try {
+    ac ??= new AudioContext();
+    ac.resume();
+    for (let j = 0; j < 2 + r; j++) {
+      let o = ac.createOscillator(),
+        g = ac.createGain(),
+        t = ac.currentTime + j * 0.065;
+      o.frequency.value = 330 * [1, 1.25, 1.5, 2, 2.5, 3][j];
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.065, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.27);
+      o.connect(g).connect(ac.destination);
+      o.start(t);
+      o.stop(t + 0.3);
+    }
+  } catch {}
+}
+function odds() {
+  let f = 1 - Math.exp(-0.0246 * (level() - 1));
+  return [51 - 12 * f, 30, 14 + 6 * f, 4 + 4 * f, 1 + 2 * f];
+}
+function left() {
+  return [10, 50, S.seen ? 80 : 50].map((v, i) => Math.max(1, v - S.pity[i]));
+}
+function collect(i) {
+  let c = C[i],
+    d = own(i) ? dust[c[5]] : 0;
+  S.owned[c[0]] = own(i) + 1;
+  S.stars += d;
+  return d;
+}
+function draw(k, n, paid = false) {
+  let a = packs[k],
+    best = -1;
+  S.last = [];
+  let start = level();
+  for (let j = 0; j < n; j++) {
+    let [s, b, u] = left(),
+      floor =
+        u === 1
+          ? 4
+          : b === 1 || (n === 10 && j === 9 && best < 3)
+            ? 3
+            : s === 1
+              ? 2
+              : 0;
+    let max = a.findLastIndex((x) => x.length);
+    floor = Math.min(floor, max);
+    let w = odds().map((v, t) => (t >= floor && a[t].length ? v : 0)),
+      roll = Math.random() * w.reduce((x, y) => x + y),
+      t = w.findIndex((v) => (roll -= v) < 0);
+    if (t < 0) t = max;
+    let i = pick(a[t]);
+    best = Math.max(best, t);
+    S.pity = S.pity.map((v, l) => (t >= l + 2 ? 0 : v + 1));
+    if (t === 4) S.seen = true;
+    S.draws++;
+    if (!paid) S.exp += xp[t];
+    S.last.push(C[i][0] + ":" + collect(i));
+  }
+  S.chests += level() - start;
+  S.pending = 0;
+  save();
+}
+function openPack(n) {
+  let k = S.selected;
+  if (busy || S.pending >= 0 || !(S.bag[k] >= n)) return;
+  busy = true;
+  window.scrollTo(0, 0);
+  S.bag[k] -= n;
+  draw(k, n);
+  tone();
+  $(".pack")?.classList.add("tearing");
+  setTimeout(() => {
+    busy = false;
+    render();
+    tone(C[last(0)][5]);
+  }, 350);
+}
+const last = (j) => id.get(S.last[j].split(":")[0]),
+  tag = (j) =>
+    +S.last[j].split(":")[1]
+      ? "重复 · ✦ +" + S.last[j].split(":")[1]
+      : "首次收录";
+function card(i, anim = false) {
+  let [k, n, t, at, count, r, v, tags] = C[i],
+    len = [...t].length,
+    fs =
+      len <= 8
+        ? 14
+        : len <= 20
+          ? 10.8
+          : len <= 38
+            ? 8.6
+            : len <= 64
+              ? 7
+              : len <= 92
+                ? 5.8
+                : 4.7;
+  return (
+    '<button data-a="detail ' +
+    i +
+    '" class="card r' +
+    r +
+    (anim ? " reveal" : "") +
+    '">' +
+    row(
+      '<b class="rar">' + T[r] + "</b>",
+      '<span class="serial">#' + k.slice(0, 6).toUpperCase() + "</span>",
+    ) +
+    '<div class="quote" style="--size:' +
+    fs +
+    'cqw">' +
+    esc(t) +
+    '</div><div class="by"><span class="avatar" style="--a:' +
+    n * 137 +
+    '">' +
+    N[n].slice(-1) +
+    "</span><div>" +
+    N[n] +
+    '<div class="date">' +
+    at +
+    '</div></div></div><div class="cardfoot"><span>' +
+    esc(tags[0]) +
+    "</span><span>✦ " +
+    v[3] +
+    " 炸裂</span></div></button>"
+  );
+}
+function radar(v) {
+  let pt = (j, r) => [
+      170 + Math.sin((j * Math.PI) / 3) * r,
+      136 - Math.cos((j * Math.PI) / 3) * r,
+    ],
+    poly = (r) => D.map((_, j) => pt(j, r)).join(" ");
+  return (
+    '<svg class="radar" viewBox="0 0 340 282">' +
+    [90, 72, 54, 36, 18]
+      .map(
+        (r) =>
+          '<polygon points="' + poly(r) + '" fill="#f8f7ff" stroke="#d9d4f3"/>',
+      )
+      .join("") +
+    D.map(
+      (_, j) => '<path d="M170 136L' + pt(j, 90) + '" stroke="#d9d4f3"/>',
+    ).join("") +
+    '<polygon points="' +
+    v.map((x, j) => pt(j, x * 0.9)).join(" ") +
+    '" fill="#7360ea55" stroke="#6048cc" stroke-width="2.5"/>' +
+    D.map((s, j) => {
+      let [x, y] = pt(j, 124);
+      return (
+        '<text x="' +
+        x +
+        '" y="' +
+        (y + 3) +
+        '" text-anchor="middle" font-size="13" fill="#3e366e">' +
+        s +
+        " " +
+        v[j] +
+        "</text>"
+      );
+    }).join("") +
+    "</svg>"
+  );
+}
+function eSame(i) {
+  return modal.querySelector(".card")?.dataset.a === "detail " + i;
+}
+function detail(i) {
+  let [k, n, t, at, count, r, v, tags] = C[i];
+  show(
+    T[r] + " · " + N[n],
+    card(i) +
+      '<div class="center">' +
+      tags.map((t) => '<span class="tag">' + esc(t) + "</span>").join("") +
+      "</div>" +
+      (t.length > 55 || t.includes("\n")
+        ? '<p class="full">' + esc(t) + "</p>"
+        : "") +
+      '<p class="center sub">发过 ' +
+      count +
+      " 次 · 已收录 " +
+      own(i) +
+      " 次 · " +
+      at +
+      "</p>" +
+      actions(
+        B("context " + i, "查看案发现场", "primary") +
+          B("fav " + i, S.fav.includes(k) ? "★ 已收藏" : "☆ 收藏"),
+      ) +
+      radar(v) +
+      '<p class="sub center">六维为台词的娱乐评分，仅供群内玩笑。</p>' +
+      actions(
+        B("share " + i, "生成礼物码", "", !own(i) || S.received.includes(k)) +
+          B("poster " + i, "保存卡图"),
+      ),
+  );
+}
+function context(i, pos = 0) {
+  let c = C[i],
+    indices = [];
+  L.forEach(([x], j) => {
+    if (x === i) indices.push(j);
+  });
+  let p = indices[pos],
+    time = (m) =>
+      new Date(Date.UTC(2020, 0, 1) + m * 60000)
+        .toISOString()
+        .slice(0, 16)
+        .replace("T", " ");
+  show(
+    "案发现场",
+    '<p class="sub">仅显示前后半小时内各最多 5 条已清洗发言。中间可能有被过滤的消息。</p>' +
+      row(
+        B("detail " + i, "← 台词"),
+        indices.length > 1
+          ? '<select id="occ" data-i="' +
+              i +
+              '">' +
+              opts(
+                indices.map((p, j) => [j, time(L[p][1])]),
+                pos,
+              ) +
+              "</select>"
+          : "",
+      ) +
+      L.slice(Math.max(0, p - 5), p + 6)
+        .map(([x, m], j) =>
+          Math.abs(m - L[p][1]) > 30
+            ? ""
+            : '<div class="chat ' +
+              (j + Math.max(0, p - 5) === p ? "active" : "") +
+              '"><small>' +
+              by(x) +
+              " · " +
+              time(m) +
+              "</small><p>" +
+              esc(C[x][2]) +
+              "</p></div>",
+        )
+        .join(""),
+  );
+}
+const art =
+  '<svg viewBox="0 0 200 180"><defs><linearGradient id="foil" x2="1" y2="1"><stop stop-color="#fff"/><stop offset=".32" stop-color="#9cefff"/><stop offset=".51" stop-color="#fffce3"/><stop offset=".78" stop-color="#ffc9f9"/><stop offset="1" stop-color="#a69aff"/></linearGradient></defs><g fill="url(#foil)"><path transform="rotate(12 112 110)" opacity=".67" d="M68 67H154Q174 67 174 88V126Q174 143 158 143H149V162L122 143H68Z"/><g transform="rotate(-11 90 81)"><path d="M48 33H123Q146 33 146 55V99Q146 119 123 119H78L48 143V119Q27 119 27 99V55Q27 33 48 33Z"/><text x="43" y="119" font-family="Georgia" font-size="107" font-weight="bold" fill="#5440c9">”</text></g><path d="M162 4Q165 28 185 30Q165 33 162 56Q159 33 139 30Q159 28 162 4M23 113Q25 130 39 132Q25 134 23 150Q21 134 7 132Q21 130 23 113M85 148l4 10 10 4-10 4-4 10-4-10-10-4 10-4Z"/></g></svg>';
+function home() {
+  if (S.pending >= 0) return result();
+  let k = S.selected,
+    n = S.bag[k] || 0;
+  return (
+    '<div class="home"><div class="top"><span class="eyebrow">群聊典藏 · VOL. 01</span><div>' +
+    B("sound", svg(S.sound ? 5 : 6), "round") +
+    '</div></div><h1><em>十万</em>分之一</h1><p class="sub">老田的嫡系们 · ' +
+    fmt(C.length) +
+    ' 句群聊原话</p><div class="level"><b>Lv. ' +
+    level() +
+    "</b>" +
+    B("odds", "ⓘ", "bare") +
+    '<div class="meter" title="' +
+    (S.exp % 10) +
+    '/10"><i style="width:' +
+    (S.exp % 10) * 10 +
+    '%"></i></div>' +
+    B("chest", "🎁 " + S.chests, "compact") +
+    '</div><div class="stage"><button class="pack" data-a="open 1" aria-label="撕开卡包" style="--h:' +
+    Object.keys(packs).indexOf(k) * 53 +
+    'deg"><span class="seal"></span><span class="cut">◀　沿 虚 线 撕 开　▶</span><span class="en">CHAT ARCHIVE　✦　01</span>' +
+    art +
+    "<strong>" +
+    labels[k] +
+    '</strong><span class="edition">老田的嫡系们　 /　 2023 — 2026</span><span class="seal"></span></button></div>' +
+    B("bag", labels[k] + " × " + n + "　⌄", "bare") +
+    actions(
+      n
+        ? B("open 1", "开一包", "primary big") +
+            B("open 10", "十连", "big", n < 10)
+        : B("bag", "换卡包") + B("nav 3", "去市场领包", "primary"),
+    ) +
+    '<p class="sub">' +
+    (n ? "横向撕开或点击卡包 · " : "") +
+    "距 UR 保底 " +
+    left()[2] +
+    " 抽</p>" +
+    B("odds", "概率与保底", "bare") +
+    B("backup", "存档与说明", "bare") +
+    "</div>"
+  );
+}
+function result() {
+  let j = S.pending,
+    n = S.last.length;
+  if (j >= n)
+    return (
+      '<h2>十连收获</h2><div class="grid">' +
+      S.last
+        .map(
+          (_, i) =>
+            "<div>" +
+            card(last(i)) +
+            '<div class="center sub">' +
+            tag(i) +
+            "</div></div>",
+        )
+        .join("") +
+      "</div>" +
+      actions(
+        B("done", "返回开包", "primary") +
+          B("again 10", "再来十连", "", !(S.bag[S.selected] >= 10)),
+      )
+    );
+  return (
+    '<div class="result center"><p class="eyebrow">开包结果　' +
+    (j + 1) +
+    " / " +
+    n +
+    "</p>" +
+    card(last(j), true) +
+    '<p class="new">' +
+    tag(j) +
+    "</p><small>点击卡片查看六维和案发现场</small>" +
+    actions(
+      n === 1
+        ? B("done", "返回开包") +
+            B("again 1", "再开一包", "primary", !S.bag[S.selected])
+        : B("skip", "全部揭晓") +
+            B("next", j === n - 1 ? "查看全部" : "下一张", "primary"),
+    ) +
+    "</div>"
+  );
+}
+
+function album() {
+  let a = owned();
+  return (
+    row(
+      "<h2>台词图鉴</h2>",
+      "<b>" + fmt(a.length) + " / " + fmt(C.length) + "</b>",
+    ) +
+    '<div class="bar">' +
+    T.map(
+      (t, j) =>
+        '<i title="' +
+        t +
+        '" class="' +
+        (a.some((i) => C[i][5] === j) ? "" : "off") +
+        '"></i>',
+    ).join("") +
+    '</div><div class="filters"><input id="search" placeholder="搜索原话、特性或编号" value="' +
+    esc(filter.q) +
+    '"><select id="n">' +
+    opts([["", "全部群友"], ...N.map((n, i) => [i, n])], filter.n) +
+    '</select><select id="t">' +
+    opts([["", "全部等级"], ...T.map((t, i) => [i, t])], filter.t) +
+    '</select><select id="mode">' +
+    opts(
+      [
+        ["owned", "已收录"],
+        ["fav", "收藏"],
+        ["all", "全部图鉴"],
+        ["preview", "浏览全池"],
+      ],
+      filter.mode,
+    ) +
+    '</select><select id="order">' +
+    opts(
+      [
+        ["recent", "默认顺序"],
+        ["rare", "稀有优先"],
+        ["time", "最近发言"],
+        ["hot", "炸裂优先"],
+      ],
+      filter.order,
+    ) +
+    '</select></div><div id="album"></div>'
+  );
+}
+function list() {
+  let a =
+    filter.mode === "owned"
+      ? owned().reverse()
+      : filter.mode === "fav"
+        ? S.fav.filter((k) => id.has(k)).map((k) => id.get(k))
+        : all;
+  let q = filter.q.trim().toLowerCase().replace(/^#/, "");
+  a = a.filter((i) => {
+    let [k, n, t, , , r, , tags] = C[i];
+    return (
+      (filter.n === "" || n == filter.n) &&
+      (filter.t === "" || r == filter.t) &&
+      (!q ||
+        k.startsWith(q) ||
+        t.toLowerCase().includes(q) ||
+        tags.join("").includes(q))
+    );
+  });
+  if (filter.order === "rare") a.sort((x, y) => C[y][5] - C[x][5]);
+  if (filter.order === "time") a.sort((x, y) => C[y][3].localeCompare(C[x][3]));
+  if (filter.order === "hot") a.sort((x, y) => C[y][6][3] - C[x][6][3]);
+  let pages = Math.max(1, Math.ceil(a.length / 30));
+  pg = Math.min(pg, pages - 1);
+  let pager = actions(
+    B("prev", "上一页", "compact", pg === 0) +
+      "<span>" +
+      (pg + 1) +
+      " / " +
+      pages +
+      "</span>" +
+      B("more", "下一页", "compact", pg === pages - 1),
+  );
+  $("#album").innerHTML =
+    "<small>匹配 " +
+    fmt(a.length) +
+    " 张" +
+    (filter.mode === "preview"
+      ? " · 可查看未抽到的原话，浏览不会计入收集"
+      : "") +
+    "</small>" +
+    (a.length
+      ? pager +
+        '<div class="grid">' +
+        a
+          .slice(pg * 30, pg * 30 + 30)
+          .map((i) =>
+            filter.mode === "all" && !own(i)
+              ? '<div class="locked"><b>?</b>' +
+                by(i) +
+                " · " +
+                T[C[i][5]] +
+                "</div>"
+              : card(i),
+          )
+          .join("") +
+        "</div>" +
+        pager
+      : panel("暂无匹配台词。可以切换到「浏览全池」查看原话。"));
+}
+function trophies() {
+  let a = owned(),
+    p = N.map((_, n) => a.filter((i) => C[i][1] === n).length),
+    t = T.map((_, r) => a.filter((i) => C[i][5] === r).length),
+    tasks = [
+      ["初次开包", S.draws, 1],
+      ["百里挑一", S.draws, 100],
+      ["千言万语", S.draws, 1000],
+      ["全员到齐", p.filter(Boolean).length, N.length],
+      ["传世名言", t[4], 1],
+      ["群史研究员", t[4], 10],
+      ["五色齐聚", t.filter(Boolean).length, 5],
+      ["收藏家", a.length, 500],
+      ["星辰商人", S.exchanges, 10],
+      ["礼尚往来", S.received.length, 1],
+    ];
+  return (
+    "<h2>奖杯</h2><p>累计 " +
+    fmt(S.draws) +
+    " 抽 · 已解锁 " +
+    tasks.filter(([, v, n]) => v >= n).length +
+    " / " +
+    tasks.length +
+    " 枚</p>" +
+    panel(
+      tasks
+        .map(([s, v, n]) =>
+          row(
+            '<b class="' +
+              (v >= n ? "gold" : "dim") +
+              '">' +
+              (v >= n ? "🏆 " : "◇ ") +
+              s +
+              "</b>",
+            "<span>" + Math.min(v, n) + " / " + n + "</span>",
+          ),
+        )
+        .join(""),
+    ) +
+    "<h3>稀有度收集</h3>" +
+    panel(
+      T.map((s, i) => row(s, t[i] + " / " + fmt(packs.base[i].length))).join(
+        "",
+      ),
+    ) +
+    "<h3>群友语录集</h3>" +
+    panel(
+      N.map((s, i) =>
+        row(B("person " + i, s, "bare"), p[i] + " / " + fmt(size("p" + i))),
+      ).join(""),
+    )
+  );
+}
+function refresh() {
+  let time = Math.floor(Date.now() / 300000);
+  if (S.shelf !== time) {
+    S.shelf = time;
+    S.taken = [];
+  }
+  if (S.giftDay !== day()) {
+    S.giftDay = day();
+    S.gifts = [];
+  }
+}
+function shelf() {
+  let l = specials.filter((k) => k !== "t11"),
+    a = [],
+    s = S.shelf;
+  while (a.length < 4) {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    a.push(l.splice(s % l.length, 1)[0]);
+  }
+  return a;
+}
+const people = () => [0, 1, 2].map((j) => "p" + ((S.shelf * 3 + j) % N.length));
+function goldNeed() {
+  let n = S.gold;
+  return n < 10
+    ? 10
+    : n < 100
+      ? 20 * (1 + Math.floor(n / 20))
+      : n < 250
+        ? 100 + 30 * (1 + Math.floor((n - 100) / 30))
+        : n < 500
+          ? 250 + 50 * (1 + Math.floor((n - 250) / 50))
+          : n + 100;
+}
+function market() {
+  refresh();
+  return (
+    row("<h2>市场</h2>", '<b class="gold">✦ ' + fmt(S.stars) + " 星辰</b>") +
+    panel(
+      row(
+        "<div><b>基础包 × 5</b><br><small>每 2 分钟可领一次</small></div>",
+        B("free", "免费领取", "primary free"),
+      ) +
+        row(
+          "<div><b>传世名言包</b><br><small>仅含 SSR 和 UR · Lv. " +
+            goldNeed() +
+            " 可领</small></div>",
+          B("gold", "领取 1 包", "compact", level() < goldNeed()),
+        ),
+    ) +
+    '<h3>轮换货架　<small id="tick"></small></h3>' +
+    panel(
+      shelf()
+        .map((k) =>
+          row(
+            "<b>" + labels[k] + "</b>",
+            B(
+              "claim " + k,
+              S.taken.includes(k) ? "已领取" : "领取 1 包",
+              "compact",
+              S.taken.includes(k),
+            ),
+          ),
+        )
+        .join(""),
+    ) +
+    '<h3>星辰商店</h3><p class="sub">重复卡自动转为星辰。星辰十连累计保底，不增加经验。</p>' +
+    panel(
+      ["base", ...people()]
+        .map((k) =>
+          row(
+            labels[k] + "十连",
+            B("buy " + k, "✦ 100", "compact", S.stars < 100),
+          ),
+        )
+        .join("") +
+        row("自选群友十连", B("choose", "✦ 150", "compact")) +
+        row("指定兑换 SR 及以上", B("deal", "选择台词", "compact")),
+    ) +
+    actions(B("bag", "我的卡包"))
+  );
+}
+function tick() {
+  if (!$("#tick")) return;
+  if (S.shelf !== Math.floor(Date.now() / 300000)) {
+    render();
+    return;
+  }
+  $("#tick").textContent =
+    clock(Math.ceil(((S.shelf + 1) * 300000 - Date.now()) / 1000)) + " 后刷新";
+  let b = $(".free"),
+    s = Math.ceil((S.free - Date.now()) / 1000);
+  b.disabled = s > 0;
+  b.textContent = s > 0 ? clock(s) : "免费领取";
+}
+setInterval(tick, 1000);
+function shopList() {
+  let q = $("#dq").value.trim().toLowerCase().replace(/^#/, ""),
+    r = +$("#dr").value,
+    a = packs.base[r].filter(
+      (i) =>
+        !own(i) &&
+        (!q ||
+          by(i).includes(q) ||
+          C[i][2].toLowerCase().includes(q) ||
+          C[i][0].startsWith(q)),
+    );
+  $("#deals").innerHTML =
+    "<small>匹配 " +
+    fmt(a.length) +
+    " 张 · 显示前 40 张，可输入原话缩小范围</small>" +
+    a
+      .slice(0, 40)
+      .map((i) =>
+        B(
+          "redeem " + i,
+          esc(C[i][2]) + "<small>" + by(i) + " · ✦ " + price[r] + "</small>",
+          "",
+          S.stars < price[r],
+        ),
+      )
+      .join("");
+}
+function gifts() {
+  refresh();
+  return (
+    "<h2>礼物</h2>" +
+    panel(
+      '<h3>领取群友的台词</h3><p class="sub">每天最多领取 3 份，今天已领 ' +
+        S.gifts.length +
+        ' 份。礼物码仅适用于同一套卡池。</p><div class="filters"><input id="code" maxlength="60" placeholder="粘贴 CC 开头的礼物码">' +
+        B("receive", "领取", "primary") +
+        "</div>",
+    ) +
+    panel(
+      "<h3>送一张卡</h3><p>在图鉴中打开已抽到的卡片，生成礼物码。赠送不会消耗自己的卡片。</p>" +
+        B("nav 1", "去图鉴"),
+    ) +
+    panel(row("本地进度与数据", B("backup", "存档与说明")))
+  );
+}
+function backup() {
+  show(
+    "存档与说明",
+    "<p>十万分之一 · 老田的嫡系们</p><p>" +
+      stats.start.slice(0, 10) +
+      " 至 " +
+      stats.end.slice(0, 10) +
+      "，共 " +
+      N.length +
+      " 人、" +
+      fmt(C.length) +
+      " 张卡。同一人的相同原话合并，时间按首次出现记录。</p><p>公开版使用群昵称，卡池及上下文可被下载。来源过滤和六维初评使用规则，可能误收、漏收或误判。头像使用昵称末字。部分疑似私人信息已隐藏。分享前请检查原话和隐私。</p><p>进度保存在当前浏览器，换设备、移动文件或清理浏览器前请导出。存档只包含进度，恢复时还需要同一套游戏文件。</p>" +
+      actions(B("export", "导出存档", "primary") + B("import", "导入存档")) +
+      '<input id="file" type="file" accept=".json" hidden><p class="sub">玩法参考《四万分之一》和《1000亿分之一》。本项目独立实现。</p>',
+  );
+}
+function download(blob, name) {
+  let a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function poster(i) {
+  let [k, n, t, at, , r, v, tags] = C[i],
+    cv = document.createElement("canvas");
+  cv.width = 800;
+  cv.height = 1120;
+  let g = cv.getContext("2d"),
+    col = ["#566880", "#2054ab", "#6927a9", "#9e580b", "#ac236c"][r],
+    gr = g.createLinearGradient(0, 0, 800, 1100);
+  gr.addColorStop(0, "#fff");
+  gr.addColorStop(
+    0.52,
+    ["#ecf0fa", "#dbedff", "#ecdeff", "#fff1bd", "#ffd8ef"][r],
+  );
+  gr.addColorStop(1, r === 4 ? "#c5f8fa" : "#fff");
+  g.fillStyle = col;
+  g.fillRect(0, 0, 800, 1120);
+  g.fillStyle = gr;
+  g.fillRect(14, 14, 772, 1092);
+  g.fillStyle = col;
+  g.font = "italic bold 72px Arial";
+  g.fillText(T[r], 68, 115);
+  g.font = "26px monospace";
+  g.fillText("#" + k.slice(0, 6), 590, 110);
+  let lines = [],
+    fs = 72;
+  for (; fs >= 18; fs -= 2) {
+    g.font = "bold " + fs + "px Microsoft YaHei";
+    lines = [""];
+    for (let ch of t) {
+      if (ch === "\n" || g.measureText(lines.at(-1) + ch).width > 640)
+        lines.push("");
+      if (ch !== "\n") lines[lines.length - 1] += ch;
+    }
+    if (lines.length * fs * 1.48 < 570) break;
+  }
+  g.textAlign = "center";
+  g.fillStyle = "#232140";
+  lines.forEach((s, j) =>
+    g.fillText(s, 448 + (j - (lines.length - 1) / 2) * fs * 1.48, 644),
+  );
+  g.font = "bold 39px Microsoft YaHei";
+  g.fillText(N[n], 400, 808);
+  g.font = "26px Microsoft YaHei";
+  g.fillText(at + "　·　" + tags[0], 400, 862);
+  g.fillStyle = col;
+  for (let j = 0; j < 6; j++)
+    g.fillText(
+      D[j] + " " + v[j],
+      180 + (j % 3) * 220,
+      940 + Math.floor(j / 3) * 48,
+    );
+  g.fillText("十万分之一   /   群聊典藏", 400, 1060);
+  cv.toBlob((b) => download(b, "台词-" + k + ".png"));
+}
+function render() {
+  document.body.classList.toggle(
+    "rare",
+    page === 0 &&
+      S.pending >= 0 &&
+      S.pending < S.last.length &&
+      C[last(S.pending)][5] >= 3,
+  );
+  app.innerHTML = [home, album, trophies, market, gifts][page]();
+  $("nav").innerHTML = ["开包", "图鉴", "奖杯", "市场", "礼物"]
+    .map((s, j) => B("nav " + j, svg(j) + s, page === j ? "on" : ""))
+    .join("");
+  if (page === 1) list();
+  if (page === 3) tick();
+  let snd = $("[data-a=sound]");
+  if (snd) snd.setAttribute("aria-label", S.sound ? "关闭音效" : "开启音效");
+}
+function go(n) {
+  if (dlg.open) dlg.close();
+  page = n;
+  render();
+  window.scrollTo(0, 0);
+}
+function give(k, n = 1) {
+  S.bag[k] = (S.bag[k] || 0) + n;
+}
+function bag() {
+  show(
+    "我的卡包",
+    '<p class="sub">选择要打开的卡包。市场可领取更多。</p><div class="list">' +
+      Object.keys(S.bag)
+        .filter((k) => S.bag[k] > 0)
+        .map((k) =>
+          B(
+            "select " + k,
+            labels[k] +
+              " × " +
+              S.bag[k] +
+              "<small>" +
+              fmt(size(k)) +
+              " 张可抽 · " +
+              T.filter((_, j) => packs[k][j].length).join(" / ") +
+              "</small>",
+          ),
+        )
+        .join("") +
+      B("nav 3", "去市场领包", "primary") +
+      "</div>",
+  );
+}
+function oddsBox() {
+  show(
+    "概率与保底",
+    "<p>Lv. " +
+      level() +
+      " · 基础包当前概率</p>" +
+      panel(
+        T.map((t, j) =>
+          row(t, odds()[j].toFixed(2) + "%　重复 +" + dust[j] + " ✦"),
+        ).join(""),
+      ) +
+      "<p>每抽获得 1 / 2 / 5 / 10 / 50 经验，每 10 点升一级并获得宝箱。星辰购买不计经验。升级可提高高稀有度概率。</p><p>十连至少一张 SSR。跨包累计，10 抽保 SR，50 抽保 SSR，首次 50 抽保 UR，此后 80 抽。定向包缺少某等级时按可用等级重算，无法兑现的保底顺延。</p>" +
+      panel(
+        left()
+          .map((x, j) => row(T[j + 2] + " 或以上", "最多再抽 " + x + " 次"))
+          .join(""),
+      ),
+  );
+}
+function giftCode(k) {
+  return "CC-" + k.toUpperCase();
+}
+async function act(a, x, y) {
+  let i = +x,
+    k = C[i]?.[0];
+  if (busy) return;
+  switch (a) {
+    case "nav":
+      go(i);
+      return;
+    case "sound":
+      S.sound = !S.sound;
+      tone();
+      break;
+    case "odds":
+      return oddsBox();
+    case "bag":
+      return bag();
+    case "select":
+      if (!S.bag[x]) return;
+      S.selected = x;
+      save();
+      go(0);
+      return;
+    case "open":
+      if (!S.bag[S.selected]) return bag();
+      return openPack(i);
+    case "next":
+      S.pending++;
+      if (S.pending < S.last.length) tone(C[last(S.pending)][5]);
+      break;
+    case "skip":
+      window.scrollTo(0, 0);
+      S.pending = S.last.length;
+      tone(3);
+      break;
+    case "done":
+      S.pending = -1;
+      window.scrollTo(0, 0);
+      break;
+    case "again":
+      S.pending = -1;
+      window.scrollTo(0, 0);
+      render();
+      return openPack(i);
+    case "chest":
+      if (!S.chests)
+        return show(
+          "升级宝箱",
+          "每升一级获得一个宝箱。打开后可获得基础包和随机主题或群友包。",
+        );
+      return show(
+        "升级宝箱",
+        "<p>还有 " +
+          S.chests +
+          " 个待开启。</p>" +
+          actions(
+            B("loot 1", "开一个", "primary") +
+              B("loot " + S.chests, "全部开启"),
+          ),
+      );
+    case "loot": {
+      let n = Math.min(i, S.chests, 1000),
+        got = {};
+      S.chests -= n;
+      give("base", n * 3);
+      for (let j = 0; j < n; j++) {
+        let p = pick(specials.filter((k) => k !== "t11"));
+        give(p);
+        got[p] = (got[p] || 0) + 1;
+      }
+      tone(2);
+      show(
+        "宝箱收获",
+        "<p>基础包 × " +
+          n * 3 +
+          "</p>" +
+          Object.entries(got)
+            .map(([p, n]) => "<p>" + labels[p] + " × " + n + "</p>")
+            .join("") +
+          B("bag", "查看卡包", "primary"),
+      );
+      break;
+    }
+    case "detail":
+      if (dlg.open && eSame(i)) return;
+      return detail(i);
+    case "context":
+      return context(i);
+    case "fav":
+      S.fav = S.fav.includes(k) ? S.fav.filter((v) => v !== k) : [k, ...S.fav];
+      detail(i);
+      break;
+    case "poster":
+      return poster(i);
+    case "prev":
+      pg--;
+      list();
+      scrollTo(0, 0);
+      return;
+    case "more":
+      pg++;
+      list();
+      scrollTo(0, 0);
+      return;
+    case "person":
+      filter = { q: "", n: x, t: "", mode: "all", order: "recent" };
+      pg = 0;
+      go(1);
+      return;
+    case "gold":
+      if (level() < goldNeed()) return;
+      S.gold = goldNeed();
+      give("t11");
+      S.selected = "t11";
+      say("已领取传世名言包");
+      break;
+    case "free":
+      if (S.free > Date.now()) return;
+      S.free = Date.now() + 120000;
+      give("base", 5);
+      S.selected = "base";
+      say("已领取 5 个基础包");
+      break;
+    case "claim":
+      refresh();
+      if (!shelf().includes(x) || S.taken.includes(x)) return;
+      S.taken.push(x);
+      give(x);
+      S.selected = x;
+      say("已领取 " + labels[x]);
+      break;
+    case "choose":
+      return show(
+        "自选群友十连",
+        '<p>每次消耗 150 星辰</p><div class="list">' +
+          N.map((n, j) => B("custom p" + j, n, "", S.stars < 150)).join("") +
+          "</div>",
+      );
+    case "custom":
+    case "buy": {
+      if (S.pending >= 0) {
+        say("请先回开包页看完上次结果");
+        return;
+      }
+      let cost = a === "buy" ? 100 : 150;
+      if (S.stars < cost) return;
+      S.stars -= cost;
+      S.exchanges++;
+      S.selected = x;
+      draw(x, 10, true);
+      go(0);
+      return;
+    }
+    case "deal":
+      show(
+        "指定兑换",
+        '<div class="filters"><input id="dq" placeholder="群友、原话或编号"><select id="dr">' +
+          opts(
+            [
+              [2, "SR · 150"],
+              [3, "SSR · 400"],
+              [4, "UR · 1200"],
+            ],
+            2,
+          ) +
+          '</select></div><div class="list" id="deals"></div>',
+      );
+      return shopList();
+    case "redeem": {
+      let p = price[C[i][5]];
+      if (
+        !p ||
+        own(i) ||
+        S.stars < p ||
+        !confirm("消耗 " + p + " 星辰兑换这张台词？")
+      )
+        return;
+      S.stars -= p;
+      S.exchanges++;
+      collect(i);
+      detail(i);
+      break;
+    }
+    case "share":
+      if (!own(i) || S.received.includes(k)) return;
+      return show(
+        "台词礼物",
+        '<p>将礼物码交给拥有同一套卡池的群友。不会自动发送任何内容。</p><div class="filters"><input id="giftCode" readonly value="' +
+          giftCode(k) +
+          '">' +
+          B("copy", "复制", "primary") +
+          "</div>",
+      );
+    case "copy":
+      $("#giftCode").select();
+      try {
+        await navigator.clipboard.writeText($("#giftCode").value);
+        say("已复制");
+      } catch {
+        say("已选中，请手动复制");
+      }
+      return;
+    case "receive": {
+      refresh();
+      let code = $("#code").value.trim().toLowerCase(),
+        key = code.slice(3);
+      if (!code.startsWith("cc-") || !id.has(key)) return say("礼物码无效");
+      if (S.received.includes(key)) return say("已经领取过这份礼物");
+      if (S.gifts.length >= 3) return say("今天已领满 3 份");
+      let j = id.get(key);
+      if (own(j)) return say("已经拥有这张卡");
+      S.received.push(key);
+      S.gifts.push(key);
+      collect(j);
+      detail(j);
+      break;
+    }
+    case "backup":
+      return backup();
+    case "export":
+      return download(
+        new Blob([JSON.stringify(S)], { type: "application/json" }),
+        "十万分之一-" + day() + ".json",
+      );
+    case "import":
+      return $("#file").click();
+  }
+  save();
+  render();
+}
+document.addEventListener("click", (e) => {
+  let b = e.target.closest("[data-a]");
+  if (b && !b.disabled) act(...b.dataset.a.split(" "));
+});
+let debounce;
+document.addEventListener("input", (e) => {
+  let el = e.target;
+  if (el.id === "search") {
+    filter.q = el.value;
+    pg = 0;
+    clearTimeout(debounce);
+    debounce = setTimeout(() => {
+      if (page === 1) list();
+    }, 130);
+  }
+  if (el.id === "dq") shopList();
+});
+document.addEventListener("change", async (e) => {
+  let el = e.target;
+  if (["n", "t", "mode", "order"].includes(el.id)) {
+    filter[el.id] = el.value;
+    pg = 0;
+    list();
+  }
+  if (el.id === "occ") context(+el.dataset.i, +el.value);
+  if (el.id === "dr") shopList();
+  if (el.id === "file" && el.files[0]) {
+    try {
+      let next = validate(JSON.parse(await el.files[0].text()));
+      if (confirm("用导入的进度替换当前浏览器存档？")) {
+        S = next;
+        bad = false;
+        save();
+        go(0);
+        say("已恢复存档");
+      }
+    } catch {
+      say("无法读取这份存档");
+    }
+    el.value = "";
+  }
+});
+document.addEventListener("pointermove", (e) => {
+  if (drag === null || busy) return;
+  let p = $(".pack");
+  if (!p) return;
+  let dx = e.clientX - drag;
+  p.style.setProperty("--pull", Math.min(1, Math.abs(dx) / 100));
+  p.style.setProperty("--shift", Math.max(-100, Math.min(100, dx)) + "px");
+});
+let drag = null;
+document.addEventListener("pointerdown", (e) => {
+  let p = e.target.closest(".pack");
+  if (p && !busy) {
+    drag = e.clientX;
+    p.setPointerCapture(e.pointerId);
+  }
+});
+document.addEventListener("pointerup", (e) => {
+  if (drag !== null && Math.abs(e.clientX - drag) > 56 && S.bag[S.selected])
+    openPack(1);
+  $(".pack")?.removeAttribute("data-drag");
+  if (!busy) {
+    $(".pack")?.style.removeProperty("--shift");
+    $(".pack")?.style.removeProperty("--pull");
+  }
+  drag = null;
+});
+document.addEventListener("pointercancel", () => (drag = null));
+window.addEventListener("storage", (e) => {
+  if (e.key === saveKey && e.newValue) {
+    try {
+      S = validate(JSON.parse(e.newValue));
+      dlg.close();
+      render();
+    } catch {}
+  }
+});
+refresh();
+render();
+if (bad) say("原存档无法读取，未覆盖。可在礼物页导入备份。");
