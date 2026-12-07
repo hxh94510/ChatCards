@@ -218,6 +218,7 @@ function save() {
 function show(t, h) {
   modal.innerHTML = "<h2>" + t + "</h2>" + h;
   if (!dlg.open) dlg.showModal();
+  fillMini(modal);
   dlg.scrollTop = 0;
 }
 dlg.addEventListener("close", () => document.body.append($("aside")));
@@ -299,20 +300,32 @@ function draw(k, n, paid = false) {
   S.pending = 0;
   save();
 }
-function openPack(n) {
-  let k = S.selected;
-  if (busy || S.pending >= 0 || !(S.bag[k] >= n)) return;
+async function openPack(n, paid = false) {
+  const k = S.selected;
+  if (busy || S.pending >= 0 || (!paid && !(S.bag[k] >= n))) return;
   busy = true;
   window.scrollTo(0, 0);
-  S.bag[k] -= n;
-  draw(k, n);
-  tone();
-  $(".pack")?.classList.add("tearing");
-  setTimeout(() => {
+  if (!paid) S.bag[k] -= n;
+  if (S.sound)
+    try {
+      ac ??= new AudioContext();
+      ac.resume();
+    } catch {}
+  try {
+    draw(k, n, paid);
+    if (n === 10 && S.quick) {
+      S.pending = n;
+      save();
+    }
+    const tier = Math.max(...S.last.map((_, j) => C[last(j)][5]));
+    document.body.classList.add("opening");
+    await PackFX.tear($(".pack"), tier);
+  } finally {
+    document.body.classList.remove("opening");
     busy = false;
+    lastScene = "";
     render();
-    tone(C[last(0)][5]);
-  }, 350);
+  }
 }
 const last = (j) => id.get(S.last[j].split(":")[0]),
   tag = (j) =>
@@ -479,57 +492,144 @@ function context(i, pos = 0) {
         .join(""),
   );
 }
-const art =
-  '<svg viewBox="0 0 200 180"><defs><linearGradient id="foil" x2="1" y2="1"><stop stop-color="#fff"/><stop offset=".32" stop-color="#9cefff"/><stop offset=".51" stop-color="#fffce3"/><stop offset=".78" stop-color="#ffc9f9"/><stop offset="1" stop-color="#a69aff"/></linearGradient></defs><g fill="url(#foil)"><path transform="rotate(12 112 110)" opacity=".67" d="M68 67H154Q174 67 174 88V126Q174 143 158 143H149V162L122 143H68Z"/><g transform="rotate(-11 90 81)"><path d="M48 33H123Q146 33 146 55V99Q146 119 123 119H78L48 143V119Q27 119 27 99V55Q27 33 48 33Z"/><text x="43" y="119" font-family="Georgia" font-size="107" font-weight="bold" fill="#5440c9">”</text></g><path d="M162 4Q165 28 185 30Q165 33 162 56Q159 33 139 30Q159 28 162 4M23 113Q25 130 39 132Q25 134 23 150Q21 134 7 132Q21 130 23 113M85 148l4 10 10 4-10 4-4 10-4-10-10-4 10-4Z"/></g></svg>';
+const chestIcon =
+  '<svg viewBox="0 0 44 40" width="35" height="33" aria-hidden="true"><defs><linearGradient id="lid" x2="0" y2="1"><stop stop-color="#ae8afe"/><stop offset=".45" stop-color="#6848b4"/><stop offset="1" stop-color="#302054"/></linearGradient><linearGradient id="trim" x2=".15" y2="1"><stop stop-color="#fff9c8"/><stop offset=".5" stop-color="#efb33f"/><stop offset="1" stop-color="#99532b"/></linearGradient></defs><g stroke="#774224" stroke-width="1"><rect x="4" y="15" width="36" height="21" rx="4" fill="url(#lid)"/><path d="M4 20V13Q4 6 11 6H33Q40 6 40 13V20Z" fill="url(#lid)"/><path fill="url(#trim)" d="M9 6h4v29H9zm22 0h4v29h-4zM3 17h38v5H3zm2 15h34v4H5z"/><path fill="#ffdd72" d="m22 12 7 7-7 9-7-9z"/><path fill="#ed7cff" d="m22 16 3.5 3.5-3.5 5-3.5-5z"/></g></svg>';
+const tierList = (k) => T.filter((_, j) => packs[k][j].length);
+const mini = (k, count = 1) =>
+  '<span class="mini-foil" data-foil="' +
+  k +
+  '" data-count="' +
+  count +
+  '" aria-hidden="true"></span>';
+function fillMini(root) {
+  for (const slot of root.querySelectorAll("[data-foil]:empty")) {
+    let k = slot.dataset.foil;
+    slot.append(
+      PackFX.thumb(k, labels[k], Number(slot.dataset.count), tierList(k)),
+    );
+  }
+}
+function available() {
+  return Object.keys(S.bag).filter((k) => S.bag[k] > 0);
+}
 function home() {
   if (S.pending >= 0) return result();
   let k = S.selected,
-    n = S.bag[k] || 0;
+    n = S.bag[k] || 0,
+    options = available(),
+    canCycle = options.length > 1 || (!n && options.length);
   return (
-    '<div class="home"><div class="top"><span class="eyebrow">群聊典藏 · VOL. 01</span><div>' +
+    '<div class="home">' +
+    '<header class="mast"><h1><em>十万</em>分之一</h1><p>老田的嫡系们 · 群聊语录收藏</p>' +
     B("sound", svg(S.sound ? 5 : 6), "round") +
-    '</div></div><h1><em>十万</em>分之一</h1><p class="sub">老田的嫡系们 · ' +
-    fmt(C.length) +
-    ' 句群聊原话</p><div class="level"><b>Lv. ' +
-    level() +
-    "</b>" +
-    B("odds", "ⓘ", "bare") +
-    '<div class="meter" title="' +
+    "</header>" +
+    '<div class="level">' +
+    B("odds", "Lv. " + level() + " <small>ⓘ</small>", "lv-button bare") +
+    '<div class="cells" role="meter" aria-label="本级经验" aria-valuemax="10" aria-valuenow="' +
     (S.exp % 10) +
-    '/10"><i style="width:' +
-    (S.exp % 10) * 10 +
-    '%"></i></div>' +
-    B("chest", "🎁 " + S.chests, "compact") +
-    '</div><div class="stage"><button class="pack" data-a="open 1" aria-label="撕开卡包" style="--h:' +
-    Object.keys(packs).indexOf(k) * 53 +
-    'deg"><span class="seal"></span><span class="cut">◀　沿 虚 线 撕 开　▶</span><span class="en">CHAT ARCHIVE　✦　01</span>' +
-    art +
-    "<strong>" +
-    labels[k] +
-    '</strong><span class="edition">老田的嫡系们　 /　 2023 — 2026</span><span class="seal"></span></button></div>' +
-    B("bag", labels[k] + " × " + n + "　⌄", "bare") +
+    '" title="' +
+    (S.exp % 10) +
+    ' / 10">' +
+    Array.from(
+      { length: 10 },
+      (_, i) => '<i class="' + (i < S.exp % 10 ? "filled" : "") + '"></i>',
+    ).join("") +
+    "</div>" +
+    B(
+      "chest",
+      chestIcon + (S.chests ? "<b>" + S.chests + "</b>" : ""),
+      "treasure bare" + (S.chests ? " ready" : ""),
+    ) +
+    "</div>" +
+    '<div class="stage">' +
+    (canCycle
+      ? B("cycle -1", "‹", "cycle prev-pack") +
+        B("cycle 1", "›", "cycle next-pack")
+      : "") +
+    '<div class="foil-slot"><button class="pack" aria-label="' +
+    (n ? "撕开" + labels[k] : "选择卡包") +
+    '"></button>' +
+    B("bag", "×" + n, "stock") +
+    "</div></div>" +
+    '<div class="pack-tools">' +
+    B("bag", labels[k] + "　⌄", "bag-link bare") +
+    '<p class="hint">' +
+    (n ? "横向撕开封口，或轻点卡包" : "当前卡包已用完，换一包继续") +
+    "</p>" +
     actions(
       n
         ? B("open 1", "开一包", "primary big") +
             B("open 10", "十连", "big", n < 10)
         : B("bag", "换卡包") + B("nav 3", "去市场领包", "primary"),
     ) +
-    '<p class="sub">' +
-    (n ? "横向撕开或点击卡包 · " : "") +
-    "距 UR 保底 " +
-    left()[2] +
-    " 抽</p>" +
-    B("odds", "概率与保底", "bare") +
+    '<div class="under">' +
+    B("mode", S.quick ? "十连 · 快速" : "十连 · 逐张", "bare mode") +
+    "<span>·</span>" +
+    B("odds", "距 UR 保底 " + left()[2] + " 抽", "bare") +
+    "<span>·</span>" +
     B("backup", "存档与说明", "bare") +
-    "</div>"
+    "</div></div></div>"
+  );
+}
+function face(i) {
+  let [key, n, t, at, count, r, v, tags] = C[i],
+    len = [...t].length;
+  let scale =
+    len < 10
+      ? 12
+      : len <= 23
+        ? 9
+        : len <= 38
+          ? 7.3
+          : len <= 60
+            ? 6.1
+            : len <= 90
+              ? 5.1
+              : 4.4;
+  return (
+    '<button data-a="detail ' +
+    i +
+    '" class="card full-face r' +
+    r +
+    '"><div class="speech"><span class="foil-no">NO. ' +
+    key.slice(0, 6).toUpperCase() +
+    '</span><div class="quote" style="--size:' +
+    scale +
+    'cqw">' +
+    esc(t) +
+    "</div></div>" +
+    '<div class="profile"><div class="by"><span class="rar">' +
+    T[r] +
+    "</span><strong>" +
+    N[n] +
+    '</strong><span class="avatar" style="--a:' +
+    n * 137 +
+    '">' +
+    N[n].slice(-1) +
+    '</span></div><div class="date">' +
+    at +
+    "　·　发过 " +
+    count +
+    " 次</div>" +
+    '<div class="traits">' +
+    tags.map((t) => "<span>" + esc(t) + "</span>").join("") +
+    "</div>" +
+    radar(v) +
+    "</div></button>"
   );
 }
 function result() {
   let j = S.pending,
     n = S.last.length;
-  if (j >= n)
+  if (j >= n) {
+    let fresh = S.last.filter((x) => x.endsWith(":0")).length,
+      dustGain = S.last.reduce((a, x) => a + Number(x.split(":")[1]), 0);
     return (
-      '<h2>十连收获</h2><div class="grid">' +
+      '<section class="ten-page"><h2>十连收获</h2><p class="sub">新收录 ' +
+      fresh +
+      " 张　·　星辰 +" +
+      dustGain +
+      '</p><div class="grid ten-grid">' +
       S.last
         .map(
           (_, i) =>
@@ -544,28 +644,216 @@ function result() {
       actions(
         B("done", "返回开包", "primary") +
           B("again 10", "再来十连", "", !(S.bag[S.selected] >= 10)),
-      )
+      ) +
+      "</section>"
     );
+  }
+  let i = last(j),
+    loved = S.fav.includes(C[i][0]);
   return (
-    '<div class="result center"><p class="eyebrow">开包结果　' +
-    (j + 1) +
-    " / " +
-    n +
-    "</p>" +
-    card(last(j), true) +
-    '<p class="new">' +
+    '<div class="result center"><div class="reveal-head"><span class="new">' +
     tag(j) +
-    "</p><small>点击卡片查看六维和案发现场</small>" +
+    "</span>" +
+    (n > 1 ? "<b>" + (j + 1) + " / " + n + "</b>" : "") +
+    B(
+      "heart " + i,
+      loved ? "♥" : "♡",
+      "round heart" + (loved ? " loved" : ""),
+    ) +
+    "</div>" +
+    face(i) +
+    '<p class="sub gesture">' +
+    (n > 1 ? "左右滑动换卡 · " : "") +
+    "点卡片查看案发现场</p>" +
     actions(
       n === 1
         ? B("done", "返回开包") +
-            B("again 1", "再开一包", "primary", !S.bag[S.selected])
+            B("again 1", "下一包　→", "primary", !S.bag[S.selected])
         : B("skip", "全部揭晓") +
-            B("next", j === n - 1 ? "查看全部" : "下一张", "primary"),
+            B("next", j === n - 1 ? "查看全部　→" : "下一张　→", "primary"),
     ) +
     "</div>"
   );
 }
+let lastScene = "",
+  turn = 0;
+function hookScene() {
+  let p = $(".pack"),
+    res = $(".result"),
+    grid = $(".ten-grid"),
+    scene = res || grid ? S.last.join("|") + "/" + S.pending : "";
+  if (p) {
+    const k = S.selected;
+    PackFX.mount(p, {
+      key: k,
+      label: labels[k],
+      count: 1,
+      tiers: tierList(k),
+      sound: () => S.sound,
+      onOpen: () => act("open", "1"),
+    });
+    for (let [sel, title] of [
+      [".prev-pack", "上一个卡包"],
+      [".next-pack", "下一个卡包"],
+      [".treasure", "升级宝箱 " + S.chests],
+      [".stock", "我的卡包，当前剩余 " + (S.bag[k] || 0) + " 包"],
+    ])
+      $(sel)?.setAttribute("aria-label", title);
+    if (turn && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+      $(".foil-slot").animate(
+        [
+          {
+            opacity: 0,
+            transform:
+              "translateX(" + turn * 55 + "px) rotate(" + turn * 7 + "deg)",
+          },
+          { opacity: 1, transform: "none" },
+        ],
+        { duration: 360, easing: "cubic-bezier(.16,.8,.2,1)" },
+      );
+    turn = 0;
+  }
+  if (res || grid) {
+    let tier = grid
+      ? Math.max(...S.last.map((_, j) => C[last(j)][5]))
+      : C[last(S.pending)][5];
+    if (res) $(".heart").setAttribute("aria-label", "收藏这张卡");
+    if (grid && S.quick && scene !== lastScene) highlight(grid);
+    RevealFX.mount(res || grid, {
+      tier,
+      index: S.pending,
+      total: S.last.length,
+      summary: !!grid,
+      animate: scene !== lastScene,
+      onNext: () => {
+        if (!dlg.open && res?.isConnected)
+          act(S.last.length === 1 ? "done" : "next");
+      },
+    });
+  }
+  lastScene = scene;
+  fillMini(app);
+}
+document.addEventListener("revealimpact", (e) => {
+  if (!e.detail.summary || e.detail.index % 3 === 0)
+    tone(e.detail.summary ? 0 : e.detail.tier);
+});
+document.addEventListener("keydown", (e) => {
+  if (
+    dlg.open ||
+    busy ||
+    page !== 0 ||
+    e.repeat ||
+    e.altKey ||
+    e.ctrlKey ||
+    e.metaKey
+  )
+    return;
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  if (S.pending < 0 && available().length)
+    act("cycle", e.key === "ArrowLeft" ? "-1" : "1");
+  else if (S.pending >= 0 && S.pending < S.last.length && S.last.length > 1)
+    act("next");
+});
+
+// A quick ten-pull highlights the best card, then returns it to its slot.
+let spotlightTimer,
+  spotlightActive = false;
+function cancelSpotlight() {
+  clearTimeout(spotlightTimer);
+  spotlightActive = false;
+  $(".spotlight")?.remove();
+}
+function highlight(grid) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  let best = 0;
+  for (let j = 1; j < S.last.length; j++)
+    if (C[last(j)][5] > C[last(best)][5]) best = j;
+  let i = last(best),
+    tier = C[i][5];
+  if (tier < 3) return;
+  spotlightActive = true;
+  spotlightTimer = setTimeout(() => {
+    if (!grid.isConnected || dlg.open || !spotlightActive) return;
+    let layer = document.createElement("div");
+    layer.className = "spotlight shine-" + tier;
+    layer.innerHTML =
+      '<div class="feature"><b>✦　' +
+      T[tier] +
+      "　✦</b>" +
+      card(i) +
+      "<span>轻点收起</span></div>";
+    let tile = grid.querySelectorAll(".card")[best],
+      big = layer.querySelector(".card");
+    big.removeAttribute("data-a");
+    big.setAttribute("aria-label", "收起稀有卡展示");
+    document.body.append(layer);
+    tone(tier);
+    big.animate(
+      [
+        {
+          transform: "perspective(900px) rotateY(88deg) scale(.42)",
+          opacity: 0.25,
+        },
+        {
+          transform: "perspective(900px) rotateY(-6deg) scale(1.06)",
+          offset: 0.76,
+        },
+        { transform: "none" },
+      ],
+      { duration: 470, easing: "ease-out" },
+    );
+    let leaving = false;
+    function land() {
+      if (leaving || !layer.isConnected) return;
+      leaving = true;
+      clearTimeout(spotlightTimer);
+      let a = big.getBoundingClientRect(),
+        b = tile.getBoundingClientRect();
+      let dx = b.x + b.width / 2 - a.x - a.width / 2,
+        dy = b.y + b.height / 2 - a.y - a.height / 2;
+      big.animate(
+        [
+          { transform: "none" },
+          {
+            transform:
+              "translate(" +
+              dx +
+              "px," +
+              dy +
+              "px) scale(" +
+              b.width / a.width +
+              ")",
+          },
+        ],
+        { duration: 340, easing: "cubic-bezier(.3,0,.45,1)", fill: "forwards" },
+      );
+      layer.animate([{ opacity: 1 }, { opacity: 0 }], {
+        duration: 350,
+        fill: "forwards",
+      });
+      spotlightTimer = setTimeout(cancelSpotlight, 360);
+    }
+    layer.addEventListener("click", (e) => {
+      e.stopPropagation();
+      land();
+    });
+    spotlightTimer = setTimeout(land, tier === 4 ? 2250 : 1550);
+  }, 1190);
+}
+document.addEventListener(
+  "pointerdown",
+  () => {
+    if (spotlightActive && !$(".spotlight")) cancelSpotlight();
+  },
+  true,
+);
+document.addEventListener("keydown", (e) => {
+  if ($(".spotlight") && ["Escape", "Enter", " "].includes(e.key)) {
+    e.preventDefault();
+    cancelSpotlight();
+  }
+});
 
 function album() {
   let a = owned();
@@ -765,11 +1053,13 @@ function market() {
     row("<h2>市场</h2>", '<b class="gold">✦ ' + fmt(S.stars) + " 星辰</b>") +
     panel(
       row(
-        "<div><b>基础包 × 5</b><br><small>每 2 分钟可领一次</small></div>",
+        mini("base") +
+          "<div><b>基础包 × 5</b><br><small>每 2 分钟可领一次</small></div>",
         B("free", "免费领取", "primary free"),
       ) +
         row(
-          "<div><b>传世名言包</b><br><small>仅含 SSR 和 UR · Lv. " +
+          mini("t11") +
+            "<div><b>传世名言包</b><br><small>仅含 SSR 和 UR · Lv. " +
             goldNeed() +
             " 可领</small></div>",
           B("gold", "领取 1 包", "compact", level() < goldNeed()),
@@ -780,7 +1070,7 @@ function market() {
       shelf()
         .map((k) =>
           row(
-            "<b>" + labels[k] + "</b>",
+            mini(k) + "<b>" + labels[k] + "</b>",
             B(
               "claim " + k,
               S.taken.includes(k) ? "已领取" : "领取 1 包",
@@ -796,7 +1086,7 @@ function market() {
       ["base", ...people()]
         .map((k) =>
           row(
-            labels[k] + "十连",
+            mini(k, 10) + "<b>" + labels[k] + "十连</b>",
             B("buy " + k, "✦ 100", "compact", S.stars < 100),
           ),
         )
@@ -951,12 +1241,15 @@ function render() {
       S.pending < S.last.length &&
       C[last(S.pending)][5] >= 3,
   );
+  cancelSpotlight();
+  RevealFX.clear();
   app.innerHTML = [home, album, trophies, market, gifts][page]();
   $("nav").innerHTML = ["开包", "图鉴", "奖杯", "市场", "礼物"]
     .map((s, j) => B("nav " + j, svg(j) + s, page === j ? "on" : ""))
     .join("");
   if (page === 1) list();
   if (page === 3) tick();
+  hookScene();
   let snd = $("[data-a=sound]");
   if (snd) snd.setAttribute("aria-label", S.sound ? "关闭音效" : "开启音效");
 }
@@ -978,14 +1271,16 @@ function bag() {
         .map((k) =>
           B(
             "select " + k,
-            labels[k] +
+            mini(k) +
+              "<span>" +
+              labels[k] +
               " × " +
               S.bag[k] +
               "<small>" +
               fmt(size(k)) +
               " 张可抽 · " +
               T.filter((_, j) => packs[k][j].length).join(" / ") +
-              "</small>",
+              "</small></span>",
           ),
         )
         .join("") +
@@ -1023,6 +1318,42 @@ async function act(a, x, y) {
     case "nav":
       go(i);
       return;
+    case "mode":
+      S.quick = !S.quick;
+      say(
+        S.quick
+          ? "十连快速揭晓，突出最高稀有度卡"
+          : "十连逐张翻开，可随时查看全部",
+      );
+      break;
+    case "cycle": {
+      let a = available();
+      if (!a.length) return;
+      let j = a.indexOf(S.selected);
+      turn = i;
+      S.selected =
+        a[j < 0 ? (i < 0 ? a.length - 1 : 0) : (j + i + a.length) % a.length];
+      break;
+    }
+    case "heart": {
+      S.fav = S.fav.includes(k) ? S.fav.filter((v) => v !== k) : [k, ...S.fav];
+      let h = $(".heart"),
+        on = S.fav.includes(k);
+      h.classList.toggle("loved", on);
+      h.textContent = on ? "♥" : "♡";
+      h.setAttribute("aria-pressed", String(on));
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+        h.animate(
+          [
+            { transform: "scale(.84)" },
+            { transform: "scale(1.18)" },
+            { transform: "none" },
+          ],
+          { duration: 270 },
+        );
+      save();
+      return;
+    }
     case "sound":
       S.sound = !S.sound;
       tone();
@@ -1041,13 +1372,14 @@ async function act(a, x, y) {
       if (!S.bag[S.selected]) return bag();
       return openPack(i);
     case "next":
+      if (S.pending < 0 || S.pending >= S.last.length) return;
       S.pending++;
-      if (S.pending < S.last.length) tone(C[last(S.pending)][5]);
+      window.scrollTo(0, 0);
       break;
     case "skip":
       window.scrollTo(0, 0);
       S.pending = S.last.length;
-      tone(3);
+
       break;
     case "done":
       S.pending = -1;
@@ -1163,9 +1495,8 @@ async function act(a, x, y) {
       S.stars -= cost;
       S.exchanges++;
       S.selected = x;
-      draw(x, 10, true);
       go(0);
-      return;
+      return openPack(10, true);
     }
     case "deal":
       show(
@@ -1286,33 +1617,7 @@ document.addEventListener("change", async (e) => {
     el.value = "";
   }
 });
-document.addEventListener("pointermove", (e) => {
-  if (drag === null || busy) return;
-  let p = $(".pack");
-  if (!p) return;
-  let dx = e.clientX - drag;
-  p.style.setProperty("--pull", Math.min(1, Math.abs(dx) / 100));
-  p.style.setProperty("--shift", Math.max(-100, Math.min(100, dx)) + "px");
-});
-let drag = null;
-document.addEventListener("pointerdown", (e) => {
-  let p = e.target.closest(".pack");
-  if (p && !busy) {
-    drag = e.clientX;
-    p.setPointerCapture(e.pointerId);
-  }
-});
-document.addEventListener("pointerup", (e) => {
-  if (drag !== null && Math.abs(e.clientX - drag) > 56 && S.bag[S.selected])
-    openPack(1);
-  $(".pack")?.removeAttribute("data-drag");
-  if (!busy) {
-    $(".pack")?.style.removeProperty("--shift");
-    $(".pack")?.style.removeProperty("--pull");
-  }
-  drag = null;
-});
-document.addEventListener("pointercancel", () => (drag = null));
+
 window.addEventListener("storage", (e) => {
   if (e.key === saveKey && e.newValue) {
     try {
