@@ -9,8 +9,6 @@
 台词评分仅供娱乐。玩法参考 [四万分之一](https://ani.linxy.dev/) 和 [1000亿分之一](https://github.com/eric-thy/100bcards)。
 公开版使用群昵称，保留发言时间和上下文。请尊重群友隐私。
 
-## 构建网页版
+## 发布
 
-推送到 main 后，GitHub Actions 使用已处理的昵称版 pool.js 自动生成轻量首页和按需加载的卡池分块，并发布到 Pages。
-
-本地预览请运行 `python build.py` 和 `python -m http.server --bind 127.0.0.1`。仓库根目录旧版 index.html 仅用于兼容，线上入口由构建脚本生成。
+使用昵称版 pool.js，运行 python build.py 生成轻量首页和按需加载的数据文件。将 index.html 和 data 一起提交到 main 后由 GitHub Pages 静态发布。
