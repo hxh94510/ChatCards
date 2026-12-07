@@ -1,0 +1,37 @@
+name: Publish ChatCards
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build the player and card shards from the public nickname pool
+        run: |
+          mkdir site
+          cp build.py shell.html play.js pack.js reveal.js style.css site/
+          python3 site/build.py pool.js
+          mkdir public
+          cp -r site/index.html site/data public/
+          test -s public/index.html
+          test "$(find public/data -name 'c*.json' | wc -l)" -eq 128
+          test "$(find public/data -name 'ur.json' | wc -l)" -eq 1
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: public
+      - uses: actions/deploy-pages@v5
+        id: publish
